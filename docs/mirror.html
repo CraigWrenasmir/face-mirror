@@ -46,7 +46,7 @@
 </header>
 <main>
   <h1 style="font-size:28px">Live demo</h1>
-  <p class="lead" style="font-size:16px">Everything here runs in your browser. Your camera never leaves this page unless you switch on Claude mode below.</p>
+  <p class="lead" style="font-size:16px">Everything here runs in your browser. A frame only leaves this page when you press "Ask Claude".</p>
 
   <div class="layout">
     <section>
@@ -74,17 +74,24 @@
       </details>
 
       <details id="claude">
-        <summary>✦ Claude vision mode (bring your own key)</summary>
-        <p class="note">Send the current frame to a vision-language model for a richer, reasoned reading. Your key is stored only in this browser's localStorage and sent straight to Anthropic — this site has no server. Get a key from <a href="https://console.anthropic.com/">console.anthropic.com</a>. A reading costs a fraction of a cent.</p>
+        <summary>✦ Claude vision mode</summary>
+        <p class="note">Send the current frame to a vision-language model for a richer, reasoned reading. Enter the <b>access code</b> you were given — it unlocks a shared, rate-limited server that holds the API key, so nothing secret lives in this page. The frame goes to that server and on to Anthropic; nothing is stored.</p>
         <div class="keyrow">
-          <input type="password" id="key" placeholder="sk-ant-…" autocomplete="off">
-          <select id="model">
-            <option value="claude-opus-5">claude-opus-5 (best)</option>
-            <option value="claude-sonnet-5">claude-sonnet-5</option>
-            <option value="claude-haiku-4-5">claude-haiku-4-5 (fastest)</option>
-          </select>
+          <input type="password" id="code" placeholder="access code" autocomplete="off" style="flex:1 1 160px">
           <button class="btn" id="ask" disabled>Ask Claude about this frame</button>
         </div>
+        <details style="margin-top:6px">
+          <summary class="note" style="color:var(--muted)">…or use your own Anthropic API key instead</summary>
+          <p class="note">Stored only in this browser's localStorage and sent straight to Anthropic. Get one at <a href="https://console.anthropic.com/">console.anthropic.com</a>. If a key is present it takes priority over the access code.</p>
+          <div class="keyrow">
+            <input type="password" id="key" placeholder="sk-ant-…" autocomplete="off">
+            <select id="model">
+              <option value="claude-opus-5">claude-opus-5 (best)</option>
+              <option value="claude-sonnet-5">claude-sonnet-5</option>
+              <option value="claude-haiku-4-5">claude-haiku-4-5 (fastest)</option>
+            </select>
+          </div>
+        </details>
         <div class="claudeout" id="cout" hidden></div>
         <div class="history" id="hist"></div>
       </details>
@@ -282,34 +289,55 @@ Important framing: faces do not reveal inner states reliably. Describe how the p
 Reply with ONLY a JSON object, no prose, no code fence:
 {"reads_as":"<2-4 word label>","confidence":<0-100>,"could_also_be":"<alternative, 2-5 words>","signals":[{"cue":"<short cue>","reads":"<what it may read as, 4-8 words>"}],"one_liner":"<one friendly second-person sentence about how you're coming across>","tip":"<tiny optional adjustment or empty string>"}`;
 
-const keyEl = $('key'), askBtn = $('ask'), modelEl = $('model'), cout = $('cout'), hist = $('hist');
-try { keyEl.value = localStorage.getItem('fm_key') || ''; modelEl.value = localStorage.getItem('fm_model') || 'claude-opus-5'; } catch {}
-const syncAsk = () => { askBtn.disabled = !(keyEl.value.startsWith('sk-ant-') && running); };
+const PROXY = 'https://tools.theuniversalsandpit.org/api/face-mirror/read';
+const keyEl = $('key'), codeEl = $('code'), askBtn = $('ask'), modelEl = $('model'), cout = $('cout'), hist = $('hist');
+try {
+  keyEl.value = localStorage.getItem('fm_key') || ''; codeEl.value = localStorage.getItem('fm_code') || '';
+  modelEl.value = localStorage.getItem('fm_model') || 'claude-opus-5';
+} catch {}
+const hasKey = () => keyEl.value.trim().startsWith('sk-ant-');
+const syncAsk = () => { askBtn.disabled = !running || !(hasKey() || codeEl.value.trim().length >= 4); };
 keyEl.oninput = () => { try { localStorage.setItem('fm_key', keyEl.value.trim()); } catch {} syncAsk(); };
+codeEl.oninput = () => { try { localStorage.setItem('fm_code', codeEl.value.trim()); } catch {} syncAsk(); };
 modelEl.onchange = () => { try { localStorage.setItem('fm_model', modelEl.value); } catch {} };
 setInterval(syncAsk, 500);
 
+function grabJpegBase64() {
+  const c = document.createElement('canvas'); c.width = 640; c.height = Math.round(640 * v.videoHeight / v.videoWidth) || 480;
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+
 let Anthropic = null, history = [];
+async function viaProxy(data) {
+  const r = await fetch(PROXY, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: codeEl.value.trim(), image: data }) });
+  const d = await r.json();
+  if (!r.ok || d.error) throw new Error(d.error || ('server error ' + r.status));
+  return d;
+}
+async function viaOwnKey(data) {
+  if (!Anthropic) ({ default: Anthropic } = await import("https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@0.122.0/+esm"));
+  const client = new Anthropic({ apiKey: keyEl.value.trim(), dangerouslyAllowBrowser: true });
+  const msg = await client.messages.create({
+    model: modelEl.value, max_tokens: 1024,
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
+      { type: 'text', text: PROMPT },
+    ]}],
+  });
+  if (msg.stop_reason === 'refusal') throw new Error('the model declined to read this frame');
+  const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+  const d = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  d.model = modelEl.value; d.tokens = msg.usage.input_tokens + msg.usage.output_tokens;
+  return d;
+}
+
 askBtn.onclick = async () => {
   askBtn.disabled = true; cout.hidden = false; cout.innerHTML = '<p class="note">asking Claude…</p>';
   try {
-    if (!Anthropic) ({ default: Anthropic } = await import("https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@0.122.0/+esm"));
-    const client = new Anthropic({ apiKey: keyEl.value.trim(), dangerouslyAllowBrowser: true });
-    const c = document.createElement('canvas'); c.width = 640; c.height = Math.round(640 * v.videoHeight / v.videoWidth) || 480;
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-    const data = c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    const data = grabJpegBase64();
     const t0 = performance.now();
-    const msg = await client.messages.create({
-      model: modelEl.value, max_tokens: 1024,
-      messages: [{ role: 'user', content: [
-        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
-        { type: 'text', text: PROMPT },
-      ]}],
-    });
-    if (msg.stop_reason === 'refusal') throw new Error('the model declined to read this frame');
-    const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
-    const s = text.indexOf('{'), e = text.lastIndexOf('}');
-    const d = JSON.parse(text.slice(s, e + 1));
+    const d = hasKey() ? await viaOwnKey(data) : await viaProxy(data);
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     cout.innerHTML = `
       <p class="label">${esc(d.reads_as)}</p>
@@ -318,7 +346,7 @@ askBtn.onclick = async () => {
       <p>${esc(d.one_liner)}</p>
       <ul class="signals">${(d.signals || []).map(x => `<li><b>${esc(x.cue)}</b><span>${esc(x.reads)}</span></li>`).join('')}</ul>
       ${d.tip ? `<p class="note" style="color:var(--warn)">↳ ${esc(d.tip)}</p>` : ''}
-      <p class="note">${esc(modelEl.value)} · ${secs}s · ${msg.usage.input_tokens + msg.usage.output_tokens} tokens</p>`;
+      <p class="note">${esc(d.model)} · ${secs}s · ${esc(d.tokens)} tokens · ${hasKey() ? 'your key' : 'shared server'}</p>`;
     history.unshift(d.reads_as); history = history.slice(0, 10);
     hist.innerHTML = history.map(h => `<span>${esc(h)}</span>`).join('');
     drawHUD({ name: d.reads_as, alt: d.could_also_be, conf: +d.confidence || 0, cues: [] });

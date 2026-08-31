@@ -7,7 +7,7 @@ Live site: **https://craigwrenasmir.github.io/face-mirror/**
 
 - `docs/` — the public site (GitHub Pages)
   - `index.html` — the idea, the pipeline, a roadmap
-  - `mirror.html` — live browser demo: MediaPipe face landmarks → hand-written rules → hedged label, with a glasses-HUD preview and an optional Claude vision mode (bring your own API key)
+  - `mirror.html` — live browser demo: MediaPipe face landmarks → hand-written rules → hedged label, with a glasses-HUD preview and an optional Claude vision mode (shared access code, or your own key)
   - `learn.html` — a learning path: PyTorch, MediaPipe, ESP32 glasses, datasets, the science and the critiques
 - `server.py` + `local/` — the original desktop prototype: Flask + webcam → `claude -p` (needs the Claude Code CLI on a Max plan). `./run.sh` then open http://localhost:8060
 
