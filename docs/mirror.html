@@ -14,10 +14,10 @@
   .controls{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
   .status{color:var(--muted);font-size:13px;margin-left:auto}
   .label{font-size:32px;font-weight:700;line-height:1.1;margin:0 0 4px;min-height:36px}
-  .alt{color:var(--muted);margin:0 0 12px}
+  .alt{color:var(--muted);margin:0 0 12px;min-height:24px}
   .conf{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-bottom:16px}
   .conf i{display:block;height:100%;background:var(--accent);width:0;transition:width .4s}
-  ul.signals{list-style:none;padding:0;margin:0 0 14px;display:grid;gap:6px}
+  ul.signals{list-style:none;padding:0;margin:0 0 14px;display:grid;gap:6px;min-height:150px;align-content:start}
   ul.signals li{display:grid;grid-template-columns:140px 1fr;gap:12px;padding:7px 10px;background:var(--bg);border-radius:8px;font-size:14px}
   ul.signals b{color:var(--accent);font-weight:600}
   .bars{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px 14px;margin-top:8px}
@@ -53,6 +53,7 @@
       <div class="cam"><video id="v" autoplay playsinline muted></video><canvas class="overlay" id="ov"></canvas></div>
       <div class="controls">
         <button class="btn" id="start">Start camera</button>
+        <button class="btn secondary" id="pause" disabled>Pause reading</button>
         <label class="note"><input type="checkbox" id="mesh" checked> show landmarks</label>
         <span class="status" id="status">loading face model…</span>
       </div>
@@ -99,7 +100,7 @@
   <div class="grid two">
     <div class="card"><h3>1 · Landmarks</h3><p>Google's <a href="https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/web_js">MediaPipe Face Landmarker</a> runs a small neural net in WebAssembly/WebGL and returns 478 3D points plus 52 <em>blendshape</em> scores — the same coefficients animators use to drive a face rig. No training needed; this is Tier 1.</p></div>
     <div class="card"><h3>2 · Rules</h3><p>The <code>LABELS</code> array in this page's source turns blendshapes and head pose into scores for seven readings. They're deliberately crude. Open the source, change a weight, reload — you're now tuning a social-signal model.</p></div>
-    <div class="card"><h3>3 · Hedging</h3><p>Top score becomes the label; second becomes "could also be"; the gap becomes confidence. If the face is turned away or missing, the read is "no clear read". Scores are smoothed over ~1.5 s so it doesn't flicker on every blink.</p></div>
+    <div class="card"><h3>3 · Hedging</h3><p>Top score becomes the label; second becomes "could also be"; the gap becomes confidence. If the face is turned away or missing, the read is "no clear read". Scores are smoothed over ~1.5 s and the readout refreshes twice a second so it doesn't flicker on every blink. <b>Pause</b> freezes the reading so you can look at it.</p></div>
     <div class="card"><h3>4 · HUD</h3><p><code>drawHUD()</code> paints a 128×64 monochrome frame — the resolution of a small transparent OLED. Everything the glasses need is that label, alt and confidence: a few dozen bytes over BLE from a phone. The rest of the pipeline can stay off the frame.</p></div>
   </div>
 </main>
@@ -111,7 +112,7 @@ import { FaceLandmarker, FilesetResolver, DrawingUtils } from "https://cdn.jsdel
 const $ = id => document.getElementById(id);
 const v = $('v'), ov = $('ov'), octx = ov.getContext('2d'), hud = $('hud'), hctx = hud.getContext('2d');
 const status = $('status');
-let landmarker, running = false, smooth = {}, lastBlend = null, lastPose = null, lastFrameHadFace = false;
+let landmarker, running = false, paused = false, smooth = {}, lastBlend = null, lastPose = null, lastFrameHadFace = false;
 
 // ---------------------------------------------------------------- model
 try {
@@ -191,9 +192,16 @@ $('start').onclick = async () => {
     v.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
     await v.play();
     ov.width = v.videoWidth; ov.height = v.videoHeight;
-    $('start').disabled = true; running = true; status.textContent = 'reading…';
+    $('start').disabled = true; $('pause').disabled = false; running = true; status.textContent = 'reading…';
     requestAnimationFrame(tick);
   } catch (e) { status.textContent = 'camera blocked: ' + e.message; }
+};
+
+$('pause').onclick = () => {
+  paused = !paused;
+  $('pause').textContent = paused ? 'Resume reading' : 'Pause reading';
+  $('pause').classList.toggle('secondary', !paused);
+  status.textContent = paused ? 'paused — the reading is frozen, camera still on' : 'reading…';
 };
 
 let lastTs = -1;
@@ -212,10 +220,10 @@ function tick() {
       }
       const b = {}; for (const c of res.faceBlendshapes[0].categories) b[c.categoryName] = c.score;
       lastBlend = b; lastPose = poseFromMatrix(res.facialTransformationMatrixes?.[0]);
-      update(features(b, lastPose), b);
+      if (!paused) update(features(b, lastPose), b);
     } else {
       lastFrameHadFace = false;
-      render({ name: 'no clear read', alt: 'no face in frame', conf: 0, cues: [] });
+      if (!paused) render({ name: 'no clear read', alt: 'no face in frame', conf: 0, cues: [] });
     }
   }
   requestAnimationFrame(tick);
@@ -230,9 +238,11 @@ function update(f, b) {
   const gap = top[1] - second[1];
   const conf = Math.round(clamp(0.25 + gap * 2.2 + top[1] * 0.3) * 100);
   const cues = CUES.filter(c => c[2](f)).slice(-4).map(c => ({ cue: c[0], reads: c[1] }));
-  render({ name: top[1] < 0.12 ? 'neutral / resting' : top[0], alt: second[0], conf, cues });
+  const now = performance.now();
+  if (now - lastRender > 500) { lastRender = now; render({ name: top[1] < 0.12 ? 'neutral / resting' : top[0], alt: second[0], conf, cues }); }
   drawBars(b);
 }
+let lastRender = 0;
 
 let current = null;
 function render(r) {
