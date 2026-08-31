@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Face Mirror — live demo</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  main{max-width:1200px}
+  .layout{display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);gap:22px}
+  @media(max-width:820px){.layout{grid-template-columns:1fr}}
+  .cam{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3}
+  video,canvas.overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  .controls{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+  .status{color:var(--muted);font-size:13px;margin-left:auto}
+  .label{font-size:32px;font-weight:700;line-height:1.1;margin:0 0 4px;min-height:36px}
+  .alt{color:var(--muted);margin:0 0 12px}
+  .conf{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-bottom:16px}
+  .conf i{display:block;height:100%;background:var(--accent);width:0;transition:width .4s}
+  ul.signals{list-style:none;padding:0;margin:0 0 14px;display:grid;gap:6px}
+  ul.signals li{display:grid;grid-template-columns:140px 1fr;gap:12px;padding:7px 10px;background:var(--bg);border-radius:8px;font-size:14px}
+  ul.signals b{color:var(--accent);font-weight:600}
+  .bars{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px 14px;margin-top:8px}
+  .bar{font-size:11px;color:var(--muted)}
+  .bar i{display:block;height:4px;background:var(--accent2);border-radius:2px;margin-top:2px;width:0}
+  .hudwrap{margin-top:18px}
+  .hudwrap h3{margin:0 0 8px;font-size:14px;color:var(--muted)}
+  canvas#hud{width:384px;max-width:100%;image-rendering:pixelated;background:#000;border-radius:6px;border:1px solid var(--line)}
+  .glasses{position:relative;display:inline-block;padding:14px 18px;background:linear-gradient(135deg,#1c2030,#0f1116);border:1px solid var(--line);border-radius:12px}
+  .glasses::after{content:"transparent OLED · 128 × 64 · what the wearer sees";position:absolute;bottom:-20px;left:0;font-size:11px;color:var(--muted)}
+  details{margin-top:18px}
+  summary{cursor:pointer;color:var(--accent2)}
+  .keyrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+  input[type=password],input[type=text],select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font-size:14px}
+  input[type=password]{flex:1 1 220px}
+  .claudeout{margin-top:12px;border-top:1px dashed var(--line);padding-top:12px}
+  .claudeout .label{font-size:24px}
+  .history{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
+  .history span{font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:3px 10px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./">Face Mirror</a>
+  <nav><a href="./">The idea</a><a class="on" href="mirror.html">Live demo</a><a href="learn.html">Learn</a><a href="https://github.com/CraigWrenasmir/face-mirror">Code</a></nav>
+</header>
+<main>
+  <h1 style="font-size:28px">Live demo</h1>
+  <p class="lead" style="font-size:16px">Everything here runs in your browser. Your camera never leaves this page unless you switch on Claude mode below.</p>
+
+  <div class="layout">
+    <section>
+      <div class="cam"><video id="v" autoplay playsinline muted></video><canvas class="overlay" id="ov"></canvas></div>
+      <div class="controls">
+        <button class="btn" id="start">Start camera</button>
+        <label class="note"><input type="checkbox" id="mesh" checked> show landmarks</label>
+        <span class="status" id="status">loading face model…</span>
+      </div>
+
+      <div class="hudwrap">
+        <h3>Glasses HUD preview</h3>
+        <div class="glasses"><canvas id="hud" width="128" height="64"></canvas></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <p class="label" id="lbl">—</p>
+      <p class="alt" id="alt">start the camera to begin</p>
+      <div class="conf"><i id="conf"></i></div>
+      <ul class="signals" id="sig"></ul>
+      <details open>
+        <summary>Raw blendshapes (the 52 numbers the rules read)</summary>
+        <div class="bars" id="bars"></div>
+      </details>
+
+      <details id="claude">
+        <summary>✦ Claude vision mode (bring your own key)</summary>
+        <p class="note">Send the current frame to a vision-language model for a richer, reasoned reading. Your key is stored only in this browser's localStorage and sent straight to Anthropic — this site has no server. Get a key from <a href="https://console.anthropic.com/">console.anthropic.com</a>. A reading costs a fraction of a cent.</p>
+        <div class="keyrow">
+          <input type="password" id="key" placeholder="sk-ant-…" autocomplete="off">
+          <select id="model">
+            <option value="claude-opus-5">claude-opus-5 (best)</option>
+            <option value="claude-sonnet-5">claude-sonnet-5</option>
+            <option value="claude-haiku-4-5">claude-haiku-4-5 (fastest)</option>
+          </select>
+          <button class="btn" id="ask" disabled>Ask Claude about this frame</button>
+        </div>
+        <div class="claudeout" id="cout" hidden></div>
+        <div class="history" id="hist"></div>
+      </details>
+    </section>
+  </div>
+
+  <h2>What's happening</h2>
+  <div class="grid two">
+    <div class="card"><h3>1 · Landmarks</h3><p>Google's <a href="https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/web_js">MediaPipe Face Landmarker</a> runs a small neural net in WebAssembly/WebGL and returns 478 3D points plus 52 <em>blendshape</em> scores — the same coefficients animators use to drive a face rig. No training needed; this is Tier 1.</p></div>
+    <div class="card"><h3>2 · Rules</h3><p>The <code>LABELS</code> array in this page's source turns blendshapes and head pose into scores for seven readings. They're deliberately crude. Open the source, change a weight, reload — you're now tuning a social-signal model.</p></div>
+    <div class="card"><h3>3 · Hedging</h3><p>Top score becomes the label; second becomes "could also be"; the gap becomes confidence. If the face is turned away or missing, the read is "no clear read". Scores are smoothed over ~1.5 s so it doesn't flicker on every blink.</p></div>
+    <div class="card"><h3>4 · HUD</h3><p><code>drawHUD()</code> paints a 128×64 monochrome frame — the resolution of a small transparent OLED. Everything the glasses need is that label, alt and confidence: a few dozen bytes over BLE from a phone. The rest of the pipeline can stay off the frame.</p></div>
+  </div>
+</main>
+<footer>Face Mirror · a prototype kit · <a href="https://github.com/CraigWrenasmir/face-mirror">source on GitHub</a></footer>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver, DrawingUtils } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const $ = id => document.getElementById(id);
+const v = $('v'), ov = $('ov'), octx = ov.getContext('2d'), hud = $('hud'), hctx = hud.getContext('2d');
+const status = $('status');
+let landmarker, running = false, smooth = {}, lastBlend = null, lastPose = null, lastFrameHadFace = false;
+
+// ---------------------------------------------------------------- model
+try {
+  const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const opts = delegate => ({
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task", delegate },
+    outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true, runningMode: "VIDEO", numFaces: 1,
+  });
+  let delegate = 'GPU';
+  try { landmarker = await FaceLandmarker.createFromOptions(vision, opts('GPU')); }
+  catch (e) { console.warn('[mirror] GPU delegate failed, falling back to CPU', e); delegate = 'CPU'; landmarker = await FaceLandmarker.createFromOptions(vision, opts('CPU')); }
+  status.textContent = `face model ready (${delegate}) — start the camera`;
+  console.log('[mirror] face model ready', delegate);
+} catch (e) { status.textContent = 'model failed to load: ' + e.message; console.error(e); }
+
+// ---------------------------------------------------------------- features
+const avg = (b, ...k) => k.reduce((s, n) => s + (b[n] || 0), 0) / k.length;
+function features(b, pose) {
+  const f = {
+    smile: avg(b, 'mouthSmileLeft', 'mouthSmileRight'),
+    browDown: avg(b, 'browDownLeft', 'browDownRight'),
+    browUp: b.browInnerUp || 0,
+    browAsym: Math.abs((b.browOuterUpLeft || 0) - (b.browOuterUpRight || 0)),
+    smileAsym: Math.abs((b.mouthSmileLeft || 0) - (b.mouthSmileRight || 0)),
+    eyeWide: avg(b, 'eyeWideLeft', 'eyeWideRight'),
+    squint: avg(b, 'eyeSquintLeft', 'eyeSquintRight'),
+    jawOpen: b.jawOpen || 0,
+    press: avg(b, 'mouthPressLeft', 'mouthPressRight'),
+    frown: avg(b, 'mouthFrownLeft', 'mouthFrownRight'),
+    pucker: b.mouthPucker || 0,
+    sneer: avg(b, 'noseSneerLeft', 'noseSneerRight'),
+    gazeOff: avg(b, 'eyeLookDownLeft', 'eyeLookDownRight') + Math.max(avg(b, 'eyeLookOutLeft', 'eyeLookInRight'), avg(b, 'eyeLookInLeft', 'eyeLookOutRight')),
+    tilt: Math.abs(pose.roll), away: Math.abs(pose.yaw),
+  };
+  return f;
+}
+
+// Each label: a score function over features (0..1-ish) and a cue explainer.
+// Deliberately crude and easy to edit. This is the whole "model" of Tier 1.
+const clamp = x => Math.max(0, Math.min(1, x));
+const LABELS = [
+  { name: 'calm and open',       score: f => clamp(0.42 + 1.2*Math.min(f.smile,0.3) - 1.4*f.browDown - 1.2*f.press - f.frown - f.away/50 - 0.6*f.jawOpen) },
+  { name: 'warm and chatty',     score: f => clamp(1.4*f.smile + 0.6*f.browUp + 0.5*f.jawOpen - 1.2*f.browDown - f.away/50 - 0.25) },
+  { name: 'tense / guarded',     score: f => clamp(1.6*f.browDown + 1.3*f.press + 1.2*f.frown + 0.4*f.squint - 1.2*f.smile - 0.1) },
+  { name: 'surprised / curious', score: f => clamp(1.3*f.browUp + 1.1*f.eyeWide + 0.7*f.jawOpen - 0.6*f.smile - 0.15) },
+  { name: 'sceptical',           score: f => clamp(1.8*f.browAsym + 1.2*f.sneer + 0.8*f.pucker + 0.4*f.browDown - 0.6*f.smile - 0.1) },
+  { name: 'playful and social',  score: f => clamp(0.9*f.smile + 1.4*f.smileAsym + f.tilt/22 + 0.5*f.squint - 0.35) },
+  { name: 'distant / elsewhere', score: f => clamp(f.away/28 + 1.1*f.gazeOff - 0.8*f.smile - 0.15) },
+];
+const CUES = [
+  ['smile','slight smile → may read as approachable', f=>f.smile>0.12],
+  ['smile','clear smile → tends to read as warm', f=>f.smile>0.45],
+  ['brow tension','brows drawn down → can read as concentrating or annoyed', f=>f.browDown>0.25],
+  ['raised brows','brows up → may read as interested or surprised', f=>f.browUp>0.3],
+  ['one brow','uneven brows → often reads as doubt or irony', f=>f.browAsym>0.25],
+  ['lips pressed','lips pressed → may read as holding something back', f=>f.press>0.25],
+  ['mouth corners','corners down → can read as unhappy or unimpressed', f=>f.frown>0.2],
+  ['wide eyes','wide eyes → reads as alert or startled', f=>f.eyeWide>0.25],
+  ['squint','narrowed eyes → can read as sceptical, or just bright light', f=>f.squint>0.35],
+  ['head tilt','head tilted → often reads as playful or curious', f=>f.tilt>12],
+  ['turned away','face turned away → reads as attention elsewhere', f=>f.away>18],
+  ['gaze','eyes off-camera → may read as distracted or thinking', f=>f.gazeOff>0.6],
+  ['jaw','mouth open → talking, or surprise', f=>f.jawOpen>0.3],
+];
+
+function poseFromMatrix(m) {
+  if (!m) return { yaw: 0, pitch: 0, roll: 0 };
+  const d = m.data; // column-major 4x4
+  const r00=d[0], r10=d[1], r20=d[2], r21=d[6], r22=d[10], r02=d[8];
+  const deg = 180/Math.PI;
+  return { yaw: Math.atan2(r02, r22)*deg, pitch: Math.atan2(-r21, r22)*deg, roll: Math.atan2(r10, r00)*deg };
+}
+
+// ---------------------------------------------------------------- loop
+$('start').onclick = async () => {
+  try {
+    v.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+    await v.play();
+    ov.width = v.videoWidth; ov.height = v.videoHeight;
+    $('start').disabled = true; running = true; status.textContent = 'reading…';
+    requestAnimationFrame(tick);
+  } catch (e) { status.textContent = 'camera blocked: ' + e.message; }
+};
+
+let lastTs = -1;
+function tick() {
+  if (!running) return;
+  const ts = performance.now();
+  if (landmarker && v.readyState >= 2 && ts !== lastTs) {
+    lastTs = ts;
+    const res = landmarker.detectForVideo(v, ts);
+    octx.clearRect(0, 0, ov.width, ov.height);
+    if (res.faceLandmarks?.length) {
+      lastFrameHadFace = true;
+      if ($('mesh').checked) {
+        const du = new DrawingUtils(octx);
+        du.drawConnectors(res.faceLandmarks[0], FaceLandmarker.FACE_LANDMARKS_TESSELATION, { color: 'rgba(124,224,160,.18)', lineWidth: 1 });
+      }
+      const b = {}; for (const c of res.faceBlendshapes[0].categories) b[c.categoryName] = c.score;
+      lastBlend = b; lastPose = poseFromMatrix(res.facialTransformationMatrixes?.[0]);
+      update(features(b, lastPose), b);
+    } else {
+      lastFrameHadFace = false;
+      render({ name: 'no clear read', alt: 'no face in frame', conf: 0, cues: [] });
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+// exponential smoothing so the label is a trend, not a twitch
+function update(f, b) {
+  const a = 0.08;
+  for (const L of LABELS) smooth[L.name] = (1 - a) * (smooth[L.name] ?? 0) + a * L.score(f);
+  const ranked = LABELS.map(L => [L.name, smooth[L.name]]).sort((x, y) => y[1] - x[1]);
+  const [top, second] = ranked;
+  const gap = top[1] - second[1];
+  const conf = Math.round(clamp(0.25 + gap * 2.2 + top[1] * 0.3) * 100);
+  const cues = CUES.filter(c => c[2](f)).slice(-4).map(c => ({ cue: c[0], reads: c[1] }));
+  render({ name: top[1] < 0.12 ? 'neutral / resting' : top[0], alt: second[0], conf, cues });
+  drawBars(b);
+}
+
+let current = null;
+function render(r) {
+  current = r;
+  $('lbl').textContent = r.name; $('alt').textContent = r.alt ? 'could also be: ' + r.alt : '';
+  $('conf').style.width = r.conf + '%';
+  $('sig').innerHTML = r.cues.map(c => `<li><b>${esc(c.cue)}</b><span>${esc(c.reads)}</span></li>`).join('');
+  drawHUD(r);
+}
+const esc = s => String(s ?? '').replace(/[&<>]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
+
+let barEls = null;
+function drawBars(b) {
+  const keys = Object.keys(b).filter(k => k !== '_neutral').sort();
+  if (!barEls) {
+    $('bars').innerHTML = keys.map(k => `<div class="bar" data-k="${k}">${k}<i></i></div>`).join('');
+    barEls = Object.fromEntries([...$('bars').children].map(el => [el.dataset.k, el.firstElementChild]));
+  }
+  for (const k of keys) barEls[k].style.width = Math.round(b[k] * 100) + '%';
+}
+
+// ---------------------------------------------------------------- HUD: 128x64 mono, what the OLED would show
+function drawHUD(r) {
+  hctx.imageSmoothingEnabled = false;
+  hctx.fillStyle = '#000'; hctx.fillRect(0, 0, 128, 64);
+  hctx.fillStyle = '#5ff2ff'; hctx.font = '10px monospace'; hctx.textBaseline = 'top';
+  hctx.fillText('reads as', 2, 2);
+  hctx.font = 'bold 11px monospace';
+  wrap(r.name, 2, 14, 124, 12, 2);
+  hctx.font = '9px monospace'; hctx.fillStyle = '#2aa9b8';
+  if (r.alt) hctx.fillText(('or: ' + r.alt).slice(0, 22), 2, 40);
+  hctx.fillStyle = '#5ff2ff'; hctx.fillRect(2, 56, 124, 1);
+  hctx.fillRect(2, 54, Math.round(124 * r.conf / 100), 5);
+  hctx.fillStyle = '#000'; hctx.font = '8px monospace';
+  hctx.fillStyle = '#5ff2ff'; hctx.fillText(r.conf + '%', 104, 44);
+}
+function wrap(text, x, y, w, lh, maxLines) {
+  const words = text.split(' '); let line = '', n = 0;
+  for (const wd of words) {
+    const t = line ? line + ' ' + wd : wd;
+    if (hctx.measureText(t).width > w && line) { hctx.fillText(line, x, y + n * lh); line = wd; if (++n >= maxLines) return; }
+    else line = t;
+  }
+  if (n < maxLines) hctx.fillText(line, x, y + n * lh);
+}
+drawHUD({ name: 'waiting…', alt: '', conf: 0, cues: [] });
+
+// ---------------------------------------------------------------- Claude vision mode (BYO key, browser → Anthropic directly)
+const PROMPT = `You are a gentle, hedged "social mirror". This is a webcam frame of a person who has consented and WANTS feedback on what signals their own face and posture are sending right now.
+Important framing: faces do not reveal inner states reliably. Describe how the person might READ to others, not what they truly feel. Use hedged language. If there is no clear face, say so.
+Reply with ONLY a JSON object, no prose, no code fence:
+{"reads_as":"<2-4 word label>","confidence":<0-100>,"could_also_be":"<alternative, 2-5 words>","signals":[{"cue":"<short cue>","reads":"<what it may read as, 4-8 words>"}],"one_liner":"<one friendly second-person sentence about how you're coming across>","tip":"<tiny optional adjustment or empty string>"}`;
+
+const keyEl = $('key'), askBtn = $('ask'), modelEl = $('model'), cout = $('cout'), hist = $('hist');
+try { keyEl.value = localStorage.getItem('fm_key') || ''; modelEl.value = localStorage.getItem('fm_model') || 'claude-opus-5'; } catch {}
+const syncAsk = () => { askBtn.disabled = !(keyEl.value.startsWith('sk-ant-') && running); };
+keyEl.oninput = () => { try { localStorage.setItem('fm_key', keyEl.value.trim()); } catch {} syncAsk(); };
+modelEl.onchange = () => { try { localStorage.setItem('fm_model', modelEl.value); } catch {} };
+setInterval(syncAsk, 500);
+
+let Anthropic = null, history = [];
+askBtn.onclick = async () => {
+  askBtn.disabled = true; cout.hidden = false; cout.innerHTML = '<p class="note">asking Claude…</p>';
+  try {
+    if (!Anthropic) ({ default: Anthropic } = await import("https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@0.122.0/+esm"));
+    const client = new Anthropic({ apiKey: keyEl.value.trim(), dangerouslyAllowBrowser: true });
+    const c = document.createElement('canvas'); c.width = 640; c.height = Math.round(640 * v.videoHeight / v.videoWidth) || 480;
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    const t0 = performance.now();
+    const msg = await client.messages.create({
+      model: modelEl.value, max_tokens: 1024,
+      messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
+        { type: 'text', text: PROMPT },
+      ]}],
+    });
+    if (msg.stop_reason === 'refusal') throw new Error('the model declined to read this frame');
+    const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    const s = text.indexOf('{'), e = text.lastIndexOf('}');
+    const d = JSON.parse(text.slice(s, e + 1));
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    cout.innerHTML = `
+      <p class="label">${esc(d.reads_as)}</p>
+      <p class="alt">could also be: ${esc(d.could_also_be)}</p>
+      <div class="conf"><i style="width:${+d.confidence || 0}%"></i></div>
+      <p>${esc(d.one_liner)}</p>
+      <ul class="signals">${(d.signals || []).map(x => `<li><b>${esc(x.cue)}</b><span>${esc(x.reads)}</span></li>`).join('')}</ul>
+      ${d.tip ? `<p class="note" style="color:var(--warn)">↳ ${esc(d.tip)}</p>` : ''}
+      <p class="note">${esc(modelEl.value)} · ${secs}s · ${msg.usage.input_tokens + msg.usage.output_tokens} tokens</p>`;
+    history.unshift(d.reads_as); history = history.slice(0, 10);
+    hist.innerHTML = history.map(h => `<span>${esc(h)}</span>`).join('');
+    drawHUD({ name: d.reads_as, alt: d.could_also_be, conf: +d.confidence || 0, cues: [] });
+  } catch (e) {
+    cout.innerHTML = `<p class="note" style="color:var(--warn)">error: ${esc(e.message)}</p>`;
+  }
+  syncAsk();
+};
+</script>
+</body>
+</html>

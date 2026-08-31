@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Face Mirror</title>
+<style>
+  :root{--bg:#0f1116;--panel:#171a22;--ink:#e8e9ee;--muted:#8b90a0;--accent:#7ce0a0;--warn:#ffc06a;--line:#262a36}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,sans-serif}
+  header{padding:18px 28px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:14px}
+  header h1{margin:0;font-size:18px;letter-spacing:.02em}
+  header span{color:var(--muted);font-size:13px}
+  main{display:grid;grid-template-columns:minmax(320px,1fr) minmax(320px,1fr);gap:24px;padding:24px 28px;max-width:1200px;margin:0 auto}
+  @media(max-width:760px){main{grid-template-columns:1fr}}
+  .cam{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3}
+  video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  .cam .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+  .cam .flash.on{opacity:.35;transition:none}
+  .controls{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
+  button{background:var(--accent);color:#0b1a12;border:0;border-radius:9px;padding:9px 16px;font-weight:600;cursor:pointer;font-size:14px}
+  button.secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+  button:disabled{opacity:.45;cursor:default}
+  label{color:var(--muted);font-size:13px}
+  select,input{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 8px}
+  .status{color:var(--muted);font-size:13px;margin-left:auto}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+  .label{font-size:30px;font-weight:700;line-height:1.15;margin:0 0 6px}
+  .alt{color:var(--muted);margin:0 0 14px}
+  .conf{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-bottom:18px}
+  .conf i{display:block;height:100%;background:var(--accent);width:0;transition:width .6s}
+  .one{font-size:17px;margin:0 0 16px}
+  ul.signals{list-style:none;padding:0;margin:0 0 16px;display:grid;gap:8px}
+  ul.signals li{display:grid;grid-template-columns:150px 1fr;gap:12px;padding:8px 10px;background:var(--bg);border-radius:8px}
+  ul.signals b{color:var(--accent);font-weight:600}
+  .tip{color:var(--warn);font-size:14px}
+  .meta{color:var(--muted);font-size:12px;margin-top:14px}
+  .empty{color:var(--muted)}
+  .history{margin-top:16px;display:flex;flex-wrap:wrap;gap:6px}
+  .history span{font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:3px 10px;color:var(--muted)}
+  .note{grid-column:1/-1;color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<header><h1>Face Mirror</h1><span>what signals is my face sending? — a hedged mirror, not a mind-reader</span></header>
+<main>
+  <section>
+    <div class="cam"><video id="v" autoplay playsinline muted></video><div class="flash" id="flash"></div></div>
+    <div class="controls">
+      <button id="start">Start camera</button>
+      <button id="once" class="secondary" disabled>Read once</button>
+      <button id="auto" class="secondary" disabled>Auto every</button>
+      <select id="every"><option value="8">8s</option><option value="12" selected>12s</option><option value="20">20s</option><option value="30">30s</option></select>
+      <span class="status" id="status">camera off</span>
+    </div>
+    <canvas id="c" hidden></canvas>
+  </section>
+  <section class="panel" id="out">
+    <p class="empty">Start the camera, then <b>Read once</b>. A frame is saved locally and shown to Claude, who describes how you might be reading to others.</p>
+  </section>
+  <p class="note">Everything stays on this machine (frames go to <code>./frames/latest.jpg</code> and are overwritten). Faces don't reliably reveal inner states — treat every reading as a guess about <em>how you come across</em>, not what you feel. Disagree with it freely.</p>
+</main>
+<script>
+const v=document.getElementById('v'),c=document.getElementById('c'),out=document.getElementById('out'),status=document.getElementById('status'),flash=document.getElementById('flash');
+const bStart=document.getElementById('start'),bOnce=document.getElementById('once'),bAuto=document.getElementById('auto'),every=document.getElementById('every');
+let timer=null,busy=false,history=[];
+
+bStart.onclick=async()=>{
+  try{
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480},audio:false});
+    bStart.disabled=true;bOnce.disabled=false;bAuto.disabled=false;status.textContent='camera on';
+  }catch(e){status.textContent='camera blocked: '+e.message}
+};
+
+function grab(){
+  c.width=v.videoWidth||640;c.height=v.videoHeight||480;
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  return new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
+}
+
+async function read(){
+  if(busy)return;busy=true;bOnce.disabled=true;
+  flash.classList.add('on');setTimeout(()=>flash.classList.remove('on'),60);
+  status.textContent='asking Claude…';
+  try{
+    const blob=await grab();
+    const r=await fetch('/api/read',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:blob});
+    const d=await r.json();
+    if(d.error)throw new Error(d.error);
+    render(d);
+    history.unshift(d.reads_as);history=history.slice(0,10);
+    status.textContent=`read in ${d.seconds}s (${d.model})`;
+  }catch(e){status.textContent='error: '+e.message}
+  busy=false;bOnce.disabled=false;
+}
+
+function esc(s){return String(s??'').replace(/[&<>]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[m]))}
+function render(d){
+  out.innerHTML=`
+    <p class="label">${esc(d.reads_as)}</p>
+    <p class="alt">could also be: ${esc(d.could_also_be)}</p>
+    <div class="conf"><i style="width:${+d.confidence||0}%"></i></div>
+    <p class="one">${esc(d.one_liner)}</p>
+    <ul class="signals">${(d.signals||[]).map(s=>`<li><b>${esc(s.cue)}</b><span>${esc(s.reads)}</span></li>`).join('')}</ul>
+    ${d.tip?`<p class="tip">↳ ${esc(d.tip)}</p>`:''}
+    <div class="history">${history.map(h=>`<span>${esc(h)}</span>`).join('')}</div>
+    <p class="meta">confidence ${esc(d.confidence)}% · this is a guess about how you read, not a fact about you</p>`;
+}
+
+bOnce.onclick=read;
+bAuto.onclick=()=>{
+  if(timer){clearInterval(timer);timer=null;bAuto.textContent='Auto every';status.textContent='auto off';return}
+  read();timer=setInterval(read,+every.value*1000);bAuto.textContent='Stop auto';
+};
+every.onchange=()=>{if(timer){clearInterval(timer);timer=setInterval(read,+every.value*1000)}};
+</script>
+</body>
+</html>

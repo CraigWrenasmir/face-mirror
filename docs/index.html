@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Face Mirror — a prototype kit for a social-signals wearable</title>
+<meta name="description" content="A starter kit for a glasses-mounted 'how am I coming across?' display: a live browser demo, a Claude vision mode, and a learning path.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./">Face Mirror</a>
+  <nav><a class="on" href="./">The idea</a><a href="mirror.html">Live demo</a><a href="learn.html">Learn</a><a href="https://github.com/CraigWrenasmir/face-mirror">Code</a></nav>
+</header>
+<main>
+  <h1>What if your glasses could tell you how you're coming across?</h1>
+  <p class="lead">A prototype kit for a social-signals wearable: camera on the frame, a small transparent display in the corner of your eye, and a model in between that says <em>"reads as: calm and open"</em> — hedged, revisable, yours.</p>
+
+  <div class="grid three">
+    <div class="card">
+      <h3>▶ Live demo</h3>
+      <p>Runs in your browser, nothing uploaded. Face landmarks → hand-written rules → a label, with a preview of what a 128×64 glasses display would show.</p>
+      <a class="btn" href="mirror.html">Open the mirror</a>
+    </div>
+    <div class="card">
+      <h3>✦ Claude vision mode</h3>
+      <p>Same page, one toggle: send a frame to a vision-language model and get a richer reading with reasons. Bring your own API key; it stays in your browser.</p>
+      <a class="btn secondary" href="mirror.html#claude">See how</a>
+    </div>
+    <div class="card">
+      <h3>📚 Learning path</h3>
+      <p>PyTorch, MediaPipe, ESP32 glasses builds, datasets, the Stanford autism-glasses studies, and the critiques you should read before training anything.</p>
+      <a class="btn secondary" href="learn.html">Start reading</a>
+    </div>
+  </div>
+
+  <h2>Three ways to build the "brain"</h2>
+  <div class="grid three">
+    <div class="card"><span class="tag good">Tier 1 · an afternoon</span><h3>Landmarks + rules</h3><p><a href="learn.html#mediapipe">MediaPipe Face Landmarker</a> gives you 478 points and 52 "blendshape" scores (browDown, mouthSmile, jawOpen…) at 30 fps on a laptop or phone. You write the rules. This is what the live demo does — and it's the version that could eventually run on-device.</p></div>
+    <div class="card"><span class="tag">Tier 2 · a weekend</span><h3>Train your own classifier</h3><p>Record yourself performing each state, log the blendshape vectors, and train a small PyTorch model on them. Add smoothing over 2–3 seconds — attitude is a trend, not a frame. Your first real PyTorch project, on your own data.</p></div>
+    <div class="card"><span class="tag">Tier 3 · richest</span><h3>Vision-language model</h3><p>Send a frame every few seconds to a model like Claude with a hedged prompt and get back a label, an alternative reading, cues and a one-liner. Context-aware and explains itself; slower, costs money, and frames leave the device.</p></div>
+  </div>
+
+  <h2>How the hardware pipeline could look</h2>
+  <p class="note">An ESP32 can <em>detect</em> a face on-device (see ESP-WHO), but expression models — and certainly vision-language models — live off-board. The realistic architecture is: glasses as eyes and display, phone or laptop as brain.</p>
+  <div class="pipe">
+    <div class="node"><b>Glasses camera</b>ESP32-S3 + OV2640<small><br>streams frames over Wi-Fi, or snaps one every few seconds</small></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>Brain</b>phone / laptop<small><br>MediaPipe + your rules or PyTorch model · or a vision LLM</small></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>Label text</b>"calm &amp; open · 72%"<small><br>a few bytes over BLE / Wi-Fi</small></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>Transparent OLED</b>128×64 on the frame<small><br>u8g2 draws exactly what the demo's HUD preview shows</small></div>
+  </div>
+  <p class="note">The "exposed techy look" instinct is a good one — a visible camera is also an honest one. People can see they're being looked at; a hidden camera in a hinge can't say that.</p>
+
+  <h2>A roadmap that fits between study</h2>
+  <ol class="roadmap">
+    <li><div><b>Play with the live demo, then break it</b><span>Open <a href="mirror.html">mirror.html</a>, pull faces, watch which blendshapes move. Fork the repo and change one rule's weights. That's already "working with an AI system".</span></div></li>
+    <li><div><b>Get the ESP32 board talking</b><span>Camera stream in a browser, then text on the transparent OLED with u8g2. Two separate wins before you connect them.</span></div></li>
+    <li><div><b>Send the demo's label to the glasses</b><span>Laptop runs the mirror; a tiny script posts the current label to the ESP32 over Wi-Fi; the OLED shows it. First end-to-end wearable moment.</span></div></li>
+    <li><div><b>Learn PyTorch on your own data</b><span>Log blendshape vectors + your own labels from the demo, train a small classifier (Tier 2). Compare it to the hand rules — you'll learn more from where it disagrees.</span></div></li>
+    <li><div><b>Try a pre-trained expression model</b><span>HSEmotion or a Hugging Face ViT face-expression model on webcam frames. Notice how confidently wrong they are on real faces vs posed ones — that's the research problem in your hands.</span></div></li>
+    <li><div><b>Decide what the display should <em>never</em> say</b><span>Design the hedging: alternatives, confidence, "no read". Write it down. This is the part that makes it a good project rather than a creepy one.</span></div></li>
+  </ol>
+
+  <h2>The framing, in one paragraph</h2>
+  <div class="panel">
+    <p style="margin:0">Faces don't reliably reveal inner states — the same expression means different things across people, cultures and moments, and autistic people in particular are routinely misread by "emotion recognition" systems. So this project doesn't claim to know what anyone <em>feels</em>. It offers a guess about <em>how a face might read to others</em>, always with an alternative and a confidence, and it's built for the person wearing it — a mirror, not a lie detector. Everything on this site keeps to that. <a href="learn.html#critique">Reading list →</a></p>
+  </div>
+</main>
+<footer>Face Mirror · a prototype kit · <a href="https://github.com/CraigWrenasmir/face-mirror">source on GitHub</a></footer>
+</body>
+</html>
