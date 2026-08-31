@@ -75,11 +75,8 @@
 
       <details id="claude">
         <summary>✦ Claude vision mode</summary>
-        <p class="note">Send the current frame to a vision-language model for a richer, reasoned reading. Enter the <b>access code</b> you were given — it unlocks a shared, rate-limited server that holds the API key, so nothing secret lives in this page. The frame goes to that server and on to Anthropic; nothing is stored.</p>
-        <div class="keyrow">
-          <input type="password" id="code" placeholder="access code" autocomplete="off" style="flex:1 1 160px">
-          <button class="btn" id="ask" disabled>Ask Claude about this frame</button>
-        </div>
+        <p class="note">Send the current frame to a vision-language model for a richer, reasoned reading. This uses a shared, rate-limited server that holds the API key, so nothing secret lives in this page. The frame goes to that server and on to Anthropic; nothing is stored. If the shared limit is reached, try later or use your own key below.</p>
+        <div class="keyrow"><button class="btn" id="ask" disabled>Ask Claude about this frame</button></div>
         <details style="margin-top:6px">
           <summary class="note" style="color:var(--muted)">…or use your own Anthropic API key instead</summary>
           <p class="note">Stored only in this browser's localStorage and sent straight to Anthropic. Get one at <a href="https://console.anthropic.com/">console.anthropic.com</a>. If a key is present it takes priority over the access code.</p>
@@ -290,15 +287,14 @@ Reply with ONLY a JSON object, no prose, no code fence:
 {"reads_as":"<2-4 word label>","confidence":<0-100>,"could_also_be":"<alternative, 2-5 words>","signals":[{"cue":"<short cue>","reads":"<what it may read as, 4-8 words>"}],"one_liner":"<one friendly second-person sentence about how you're coming across>","tip":"<tiny optional adjustment or empty string>"}`;
 
 const PROXY = 'https://tools.theuniversalsandpit.org/api/face-mirror/read';
-const keyEl = $('key'), codeEl = $('code'), askBtn = $('ask'), modelEl = $('model'), cout = $('cout'), hist = $('hist');
+const keyEl = $('key'), askBtn = $('ask'), modelEl = $('model'), cout = $('cout'), hist = $('hist');
 try {
-  keyEl.value = localStorage.getItem('fm_key') || ''; codeEl.value = localStorage.getItem('fm_code') || '';
+  keyEl.value = localStorage.getItem('fm_key') || '';
   modelEl.value = localStorage.getItem('fm_model') || 'claude-opus-5';
 } catch {}
 const hasKey = () => keyEl.value.trim().startsWith('sk-ant-');
-const syncAsk = () => { askBtn.disabled = !running || !(hasKey() || codeEl.value.trim().length >= 4); };
+const syncAsk = () => { askBtn.disabled = !running; };
 keyEl.oninput = () => { try { localStorage.setItem('fm_key', keyEl.value.trim()); } catch {} syncAsk(); };
-codeEl.oninput = () => { try { localStorage.setItem('fm_code', codeEl.value.trim()); } catch {} syncAsk(); };
 modelEl.onchange = () => { try { localStorage.setItem('fm_model', modelEl.value); } catch {} };
 setInterval(syncAsk, 500);
 
@@ -310,7 +306,7 @@ function grabJpegBase64() {
 
 let Anthropic = null, history = [];
 async function viaProxy(data) {
-  const r = await fetch(PROXY, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: codeEl.value.trim(), image: data }) });
+  const r = await fetch(PROXY, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: data }) });
   const d = await r.json();
   if (!r.ok || d.error) throw new Error(d.error || ('server error ' + r.status));
   return d;
